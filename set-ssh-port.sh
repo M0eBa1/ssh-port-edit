@@ -16,13 +16,16 @@
 #   * 服务重启失败也自动还原；
 #   * 全程可用 -rollback 恢复到修改前（原始）状态。
 #
-# 用法（bash / sh 均可，单横线参数，大小写不敏感）：
-#   sudo bash set-ssh-port.sh -port 522                 # 改成 522 并重启
-#   sudo bash set-ssh-port.sh -port 522 -keep-old       # 522 与 22 同时监听（验证后再关旧端口）
-#   sudo bash set-ssh-port.sh -port 522 -dry-run        # 只预演，不动系统
-#   sudo bash set-ssh-port.sh -status                   # 查看当前配置端口与实际监听
-#   sudo bash set-ssh-port.sh -rollback                 # 恢复到最近一次修改前
-#   sudo bash set-ssh-port.sh -rollback-origin          # 恢复到最初（第一次运行前）的配置
+# 用法（bash / sh 均可，单横线参数，大小写不敏感；需 root，没有 sudo 就直接用 root 跑）：
+#   bash set-ssh-port.sh -port 522                      # root 直接运行，改成 522 并重启
+#   sudo bash set-ssh-port.sh -port 522                 # 非 root 且装了 sudo
+#   doas bash set-ssh-port.sh -port 522                 # OpenBSD 等只有 doas 的系统
+#   su -c 'bash set-ssh-port.sh -port 522'              # 只有 su 的精简系统
+#   bash set-ssh-port.sh -port 522 -keep-old            # 522 与 22 同时监听（验证后再关旧端口）
+#   bash set-ssh-port.sh -port 522 -dry-run             # 只预演，不动系统（非 root 也能跑）
+#   bash set-ssh-port.sh -status                        # 查看当前配置端口与实际监听（非 root 可跑）
+#   bash set-ssh-port.sh -rollback                      # 恢复到最近一次修改前
+#   bash set-ssh-port.sh -rollback-origin               # 恢复到最初（第一次运行前）的配置
 #
 # 也兼容双横线写法：--port 522 / --dry-run / --rollback ...
 # ============================================================================
@@ -111,10 +114,15 @@ usage() {
   -h, -help          显示本帮助
 
 示例:
-  sudo bash $PROG -port 522
-  sudo bash $PROG -port 522 -keep-old
-  sudo bash $PROG -dry-run
-  sudo bash $PROG -rollback
+  bash $PROG -port 522                 # 已是 root 就这样跑
+  sudo bash $PROG -port 522            # 非 root 且有 sudo
+  doas bash $PROG -port 522            # 只有 doas
+  su -c 'bash $PROG -port 522'         # 只有 su
+  bash $PROG -port 522 -keep-old       # 过渡期双端口
+  bash $PROG -dry-run                  # 预演（非 root 可跑）
+  bash $PROG -rollback                 # 回滚
+
+需要 root 才能改 sshd 配置；没有 sudo 的机器请用 root 直接运行或 su -c。
 
 退出码: 0 成功 / 1 失败（配置已自动回滚）
 EOF
@@ -184,7 +192,20 @@ detect_os() {
 need_root() {
     [ "$DRY_RUN" -eq 1 ] && return 0
     [ -n "$ROOT_PREFIX" ] && return 0
-    [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ] || die "需要 root 权限，请用 sudo 运行。"
+    [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ] && return 0
+
+    err "需要 root 权限（当前 uid=$(id -u 2>/dev/null || echo '?')），修改 sshd 配置必须提权。"
+    if need_cmd sudo; then
+        err "请用: sudo bash $0 -port $NEW_PORT ..."
+    elif need_cmd doas; then
+        err "请用: doas bash $0 -port $NEW_PORT ..."
+    else
+        err "本机没有 sudo / doas：请直接用 root 登录后运行，或"
+        err "  su -c 'bash $0 -port $NEW_PORT'"
+        err "容器内可用: docker exec -u 0 <容器名> sh -c 'bash /tmp/set-ssh-port.sh -port $NEW_PORT'"
+    fi
+    err "只想看效果可以不加提权：$PROG -status 查看现状，-dry-run 需要能读配置即可。"
+    exit 1
 }
 
 detect_init() {
@@ -907,7 +928,7 @@ verify() {
     done
     warn "5 秒内未在本机检测到 $NEW_PORT 监听。"
     warn "容器/云环境可能看不到，请立刻用新终端执行: ssh -p $NEW_PORT <user>@<host>"
-    warn "若连不上，执行: sudo bash $PROG -rollback"
+    warn "若连不上，执行: bash $PROG -rollback（需 root）"
     return 1
 }
 
@@ -1128,7 +1149,7 @@ main() {
     fi
     dim "  备份目录 : ${BACKUP_DIR:-（dry-run 未备份）}"
     dim "  新连接测试: ssh -p $NEW_PORT <user>@<host>"
-    dim "  回滚      : sudo bash $PROG -rollback"
+    dim "  回滚      : bash $PROG -rollback（需 root；本脚本不依赖 sudo）"
     [ "$KEEP_OLD" -eq 1 ] && dim "  验证通过后，不带 -keep-old 再执行一次即可关闭旧端口。"
     [ "$NO_RESTART" -eq 1 ] && warn "本次用了 -no-restart，请手动重启 SSH 服务。"
     return "$_vrc"

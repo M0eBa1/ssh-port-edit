@@ -281,6 +281,22 @@ assert_eq "$?" 0 "status 退出码 0"
 assert_file_has "$WORK/run11.log" 'Port 22' "status 显示当前配置端口"
 
 echo
+echo "== 用例 12: 非 root 时给出可执行的提权提示"
+if [ "$(id -u 2>/dev/null || echo 0)" -ne 0 ]; then
+    _out=$(SSH_PORT_MANAGER_OS=linux SSH_PORT_MANAGER_INIT=systemd SSH_PORT_MANAGER_SSHD="$FAKE" NO_COLOR=1 \
+        sh "$SCRIPT" -port 522 -yes 2>&1)
+    _rc=$?
+    if [ "$_rc" -ne 0 ]; then ok "非 root 直接执行返回非 0"; else no "非 root 直接执行竟然返回 0"; fi
+    case "$_out" in *"root 权限"*) ok "输出说明需要 root 权限" ;; *) no "缺少 root 权限提示" ;; esac
+    case "$_out" in
+        *"su -c"*|*"sudo"*|*"doas"*) ok "输出给出具体提权方式" ;;
+        *) no "输出没有给出提权方式" ;;
+    esac
+else
+    ok "当前已是 root，跳过该用例"
+fi
+
+echo
 echo "============================================================"
 printf '通过: %s   失败: %s\n' "$PASS" "$FAIL"
 if [ "$FAIL" -eq 0 ]; then

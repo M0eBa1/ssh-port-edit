@@ -20,22 +20,37 @@ ssh-port-522/
 ## 快速开始
 
 ```sh
-# 0) 上传后先预演，看看会改哪些文件
-sudo bash set-ssh-port.sh -port 522 -dry-run
+# 0) 上传后先预演（不需要 root，只要能读配置）
+bash set-ssh-port.sh -port 522 -dry-run
 
-# 1) 正式改（交互确认；建议先在云厂商安全组/防火墙放行 522）
-sudo bash set-ssh-port.sh -port 522
+# 1) 正式改：已是 root 就直接跑；非 root 用 sudo / doas / su -c 提权
+bash set-ssh-port.sh -port 522
 
 # 2) 另开一个终端验证（不要关掉当前会话）
 ssh -p 522 用户名@主机
 
 # 3) 确认没问题即完成；想先双端口并存可以用：
-sudo bash set-ssh-port.sh -port 522 -keep-old   # 522 与 22 同时监听
-sudo bash set-ssh-port.sh -port 522            # 验证后再执行一次，关掉旧端口
+bash set-ssh-port.sh -port 522 -keep-old   # 522 与 22 同时监听
+bash set-ssh-port.sh -port 522            # 验证后再执行一次，关掉旧端口
 ```
 
-> 用 `sh set-ssh-port.sh`、`./set-ssh-port.sh` 也一样，脚本是 POSIX sh。
-> 参数用**单横线**，大小写不敏感（`-port` / `-Port` 都行），也兼容双横线（`--port 522`）。
+> 脚本本身**从不调用 sudo**：能提权就提权，没有 sudo 的机器（Alpine/精简镜像/容器）用 root
+> 直接跑即可。参数用**单横线**，大小写不敏感（`-port` / `-Port` 都行），也兼容双横线（`--port 522`）。
+
+## 没有 sudo / 非 root 环境
+
+| 场景 | 命令 |
+| --- | --- |
+| 已经是 root（容器、`su -`、云主机默认 root） | `bash set-ssh-port.sh -port 522` |
+| 有 sudo 且免密 | `sudo -n bash set-ssh-port.sh -port 522` |
+| 有 sudo 但需要密码 | `sudo bash set-ssh-port.sh -port 522` |
+| 只有 doas（OpenBSD、部分精简系统） | `doas bash set-ssh-port.sh -port 522` |
+| 只有 su，没有 sudo/doas | `su -c 'bash /tmp/set-ssh-port.sh -port 522'` |
+| Docker 容器内（已知容器名） | `docker exec -u 0 <容器名> sh -c 'bash /tmp/set-ssh-port.sh -port 522'` |
+| 只想看现状 / 预演 | `bash set-ssh-port.sh -status`、`bash set-ssh-port.sh -dry-run`（不需要 root） |
+
+非 root 执行正式修改时，脚本会直接报错并列出本机可用的提权方式（sudo / doas / su -c），
+不会拿半截权限去改配置。
 
 ## 支持矩阵
 
@@ -114,8 +129,8 @@ sudo bash set-ssh-port.sh -port 522            # 验证后再执行一次，关�
 ## 回滚
 
 ```sh
-sudo bash set-ssh-port.sh -port 522 -rollback          # 回到上一次修改前
-sudo bash set-ssh-port.sh -port 522 -rollback-origin   # 回到第一次运行前的原始配置
+bash set-ssh-port.sh -port 522 -rollback          # 回到上一次修改前（需 root）
+bash set-ssh-port.sh -port 522 -rollback-origin   # 回到第一次运行前的原始配置
 ```
 
 备份目录（可手工 `cp` 回来）：
@@ -133,19 +148,20 @@ sudo bash set-ssh-port.sh -port 522 -rollback-origin   # 回到第一次运行�
 ## 改完连不上？按顺序排查
 
 ```sh
+# 以下命令都需 root；没有 sudo 就直接用 root 执行（去掉 sudo）
 # 1) 配置是否真的生效
-sudo sshd -T | grep -i '^port'
-sudo ss -ltnp | grep -E ':(22|522)\b'
+sshd -T | grep -i '^port'
+ss -ltnp | grep -E ':(22|522)\b'
 
 # 2) 本机防火墙
-sudo firewall-cmd --list-ports        # firewalld
-sudo ufw status verbose               # ufw
-sudo nft list ruleset | grep 522      # nftables
-sudo iptables -S | grep 522           # iptables
+firewall-cmd --list-ports        # firewalld
+ufw status verbose               # ufw
+nft list ruleset | grep 522      # nftables
+iptables -S | grep 522           # iptables
 
 # 3) SELinux
 getenforce
-sudo semanage port -l | grep ssh_port_t
+semanage port -l | grep ssh_port_t
 
 # 4) 云厂商安全组 / 网络 ACL（脚本管不到，必须自己放行 522）
 
@@ -161,7 +177,7 @@ grep -rn '^[[:space:]]*Port' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/
 实在不行就回滚，回到原来的 22 端口：
 
 ```sh
-sudo bash set-ssh-port.sh -port 522 -rollback
+bash set-ssh-port.sh -port 522 -rollback
 ```
 
 ## 运行自测
@@ -180,6 +196,7 @@ sh tests/run-tests.sh
 
 - 脚本用 POSIX sh 编写（`bash` / `dash` / `ash` / busybox 均可），没有数组、`local`、`[[ ]]`。
 - 参数单横线、大小写不敏感，`--port` 之类的双横线写法也兼容。
+- 需要 root，但**不依赖 sudo**：root 直接跑、`su -c`、`doas`、`docker exec -u 0` 都行。
 - 容器里若没有 systemd、sshd 由 entrypoint 直接拉起来，重启可能落到 `SIGHUP` 分支；
   这种情况更推荐 `-no-restart` 后自行重启容器。
 - `-close-old` 默认不会动 22 端口，也不会动你当前会话正在使用的端口，防止断线即失联。
