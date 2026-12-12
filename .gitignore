@@ -1,0 +1,7 @@
+# 测试临时目录
+tests/.tmp/
+tests/.win-tmp/
+# 系统垃圾
+.DS_Store
+Thumbs.db
+*.swp
